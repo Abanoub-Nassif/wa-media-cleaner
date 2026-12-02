@@ -30,8 +30,9 @@ class ScanResult {
   final int totalFiles;
   final int totalBytes;
   final List<String> roots;
+  final List<Item> all;
   ScanResult(this.dups, this.bigVideos, this.oldVoice, this.totalFiles,
-      this.totalBytes, this.roots);
+      this.totalBytes, this.roots, [this.all = const []]);
   int sum(List<Item> l) => l.fold(0, (a, b) => a + b.size);
 }
 
@@ -226,7 +227,7 @@ ScanResult _scan(List<String> roots, [Progress? p]) {
       .toList()
     ..sort((a, b) => a.modMs.compareTo(b.modMs));
 
-  return ScanResult(dups, big, voice, all.length, total, roots);
+  return ScanResult(dups, big, voice, all.length, total, roots, all);
 }
 
 ScanResult scanSync(List<String> r) => _scan(r);

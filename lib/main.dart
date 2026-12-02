@@ -212,11 +212,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _open(String title, List<Item> items, bool pre, IconData ic) async {
+  Future<void> _open(String title, List<Item> items, bool pre, IconData ic,
+      {bool filterable = false}) async {
     final deleted = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-          builder: (_) => Review(title: title, items: items, preselect: pre)),
+          builder: (_) => Review(
+          title: title, items: items, preselect: pre, filterable: filterable)),
     );
     if (deleted == true) _scan();
   }
@@ -337,6 +339,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             Icons.videocam_rounded, r.bigVideos, false),
         _cat('رسائل صوتية قديمة', 'أقدم من $oldVoiceDays يوم (بتشمل اللي انت بعته كمان)',
             Icons.mic_rounded, r.oldVoice, false),
+        _browseCard(r),
         const SizedBox(height: 12),
         Center(
           child: TextButton.icon(
@@ -346,6 +349,39 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _browseCard(ScanResult r) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Glass(
+        onTap: r.all.isEmpty
+            ? null
+            : () => _open('كل ملفات واتساب', r.all, false, Icons.folder_rounded,
+                filterable: true),
+        child: Row(children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+                color: const Color(0x2210E08A),
+                borderRadius: BorderRadius.circular(16)),
+            child: const Icon(Icons.grid_view_rounded, color: accent, size: 28),
+          ),
+          const SizedBox(width: 14),
+          const Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('تصفح كل الملفات',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              SizedBox(height: 2),
+              Text('اختار بنفسك اللي مش محتاجه',
+                  style: TextStyle(color: muted, fontSize: 14)),
+            ]),
+          ),
+          Text('${r.all.length} ملف', style: const TextStyle(color: muted, fontSize: 13)),
+        ]),
+      ),
     );
   }
 
@@ -388,11 +424,13 @@ class Review extends StatefulWidget {
   final String title;
   final List<Item> items;
   final bool preselect;
+  final bool filterable;
   const Review(
       {super.key,
       required this.title,
       required this.items,
-      required this.preselect});
+      required this.preselect,
+      this.filterable = false});
   @override
   State<Review> createState() => _ReviewState();
 }
@@ -400,6 +438,58 @@ class Review extends StatefulWidget {
 class _ReviewState extends State<Review> {
   late final Set<String> sel;
   bool busy = false;
+  bool showF = false;
+  int fType = -1, fSize = 0, fAge = 0, fSort = 0;
+  late List<Item> view = widget.items;
+
+  static const typeL = {-1: 'الكل', kImage: 'صور', kVideo: 'فيديو', kAudio: 'صوت', kOther: 'مستندات وغيره'};
+  static const sizeL = {0: 'أي حجم', 1: '+1 MB', 10: '+10 MB', 50: '+50 MB'};
+  static const ageL = {0: 'أي تاريخ', 30: 'أقدم من شهر', 180: 'أقدم من 6 شهور', 365: 'أقدم من سنة'};
+  static const sortL = {0: 'الأكبر', 1: 'الأقدم', 2: 'الأحدث'};
+
+  void _refilter() {
+    final cut = DateTime.now().subtract(Duration(days: fAge)).millisecondsSinceEpoch;
+    final l = widget.items
+        .where((i) =>
+            (fType == -1 || i.kind == fType) &&
+            i.size >= fSize * 1048576 &&
+            (fAge == 0 || i.modMs < cut))
+        .toList();
+    if (fSort == 0) l.sort((a, b) => b.size.compareTo(a.size));
+    if (fSort == 1) l.sort((a, b) => a.modMs.compareTo(b.modMs));
+    if (fSort == 2) l.sort((a, b) => b.modMs.compareTo(a.modMs));
+    final vis = l.map((e) => e.path).toSet();
+    sel.removeWhere((p) => !vis.contains(p));
+    view = l;
+  }
+
+  Widget _chips(Map<int, String> m, int cur, void Function(int) on) {
+    return SizedBox(
+      height: 40,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        children: [
+          for (final e in m.entries)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 8),
+              child: ChoiceChip(
+                label: Text(e.value),
+                selected: cur == e.key,
+                showCheckmark: false,
+                selectedColor: accent,
+                backgroundColor: const Color(0x1AFFFFFF),
+                side: const BorderSide(color: Color(0x22FFFFFF)),
+                labelStyle: TextStyle(
+                    fontFamily: 'Tajawal',
+                    color: cur == e.key ? const Color(0xFF062016) : Colors.white),
+                onSelected: busy ? null : (_) => setState(() { on(e.key); _refilter(); }),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -532,7 +622,7 @@ class _ReviewState extends State<Review> {
 
   @override
   Widget build(BuildContext context) {
-    final all = sel.length == widget.items.length;
+    final all = view.isNotEmpty && sel.length == view.length;
     return Scaffold(
       body: Bg(
         child: SafeArea(
@@ -554,7 +644,7 @@ class _ReviewState extends State<Review> {
                             if (all) {
                               sel.clear();
                             } else {
-                              sel.addAll(widget.items.map((e) => e.path));
+                              sel.addAll(view.map((e) => e.path));
                             }
                           }),
                   child: Text(all ? 'إلغاء الكل' : 'تحديد الكل',
@@ -562,12 +652,40 @@ class _ReviewState extends State<Review> {
                 ),
               ]),
             ),
+            if (widget.filterable) ...[
+              _chips(typeL, fType, (v) => fType = v),
+              if (showF) ...[
+                const SizedBox(height: 6),
+                _chips(sizeL, fSize, (v) => fSize = v),
+                const SizedBox(height: 6),
+                _chips(ageL, fAge, (v) => fAge = v),
+                const SizedBox(height: 6),
+                _chips(sortL, fSort, (v) => fSort = v),
+              ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 20, 0),
+                child: Row(children: [
+                  TextButton.icon(
+                    onPressed: () => setState(() => showF = !showF),
+                    icon: Icon(showF ? Icons.expand_less_rounded : Icons.tune_rounded,
+                        color: accent, size: 20),
+                    label: Text(showF ? 'إخفاء الفلاتر' : 'حجم · تاريخ · ترتيب',
+                        style: const TextStyle(color: accent, fontSize: 14)),
+                  ),
+                  const Spacer(),
+                  Text('${view.length} ملف · ${fmt(view.fold(0, (a, b) => a + b.size))}',
+                      style: const TextStyle(color: muted, fontSize: 13)),
+                ]),
+              ),
+            ],
             Expanded(
-              child: ListView.builder(
+              child: view.isEmpty
+                  ? const Center(child: Text('مفيش ملفات بالفلتر ده', style: TextStyle(color: muted, fontSize: 16)))
+                  : ListView.builder(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                itemCount: widget.items.length,
+                itemCount: view.length,
                 itemBuilder: (c, idx) {
-                  final i = widget.items[idx];
+                  final i = view[idx];
                   final on = sel.contains(i.path);
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
