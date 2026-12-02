@@ -4,6 +4,8 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,10 +20,16 @@ jobs:
           channel: stable
           cache: true
       - name: Keystore
-        run: echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks.jks"
+        run: |
+          test -n "$KS_B64" || { echo "KS_B64 secret missing"; exit 1; }
+          test -n "$KS_PASS" || { echo "KS_PASS secret missing"; exit 1; }
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks.jks"
+          test -s "$RUNNER_TEMP/ks.jks"
         env:
           KS_B64: ${{ secrets.KS_B64 }}
+          KS_PASS: ${{ secrets.KS_PASS }}
       - run: flutter pub get
+      - run: flutter test
       - name: Build
         run: flutter build apk --release
         env:

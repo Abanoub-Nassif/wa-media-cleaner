@@ -120,6 +120,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Phase phase = Phase.checking;
   ScanResult? res;
   bool askedSettings = false;
+  bool scanning = false;
+  String progText = '';
 
   @override
   void initState() {
@@ -178,9 +180,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> _scan() async {
-    setState(() => phase = Phase.scanning);
+    if (scanning) return;
+    scanning = true;
+    setState(() {
+      phase = Phase.scanning;
+      progText = '';
+    });
     try {
-      final r = await scan();
+      final r = await scan(onProgress: (st, d, t) {
+        if (!mounted) return;
+        setState(() => progText = t > 0 ? '$st ($d من $t)' : '$st ($d ملف)');
+      });
       if (!mounted) return;
       setState(() {
         res = r;
@@ -188,6 +198,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       });
     } catch (_) {
       if (mounted) setState(() => phase = Phase.noWa);
+    } finally {
+      scanning = false;
     }
   }
 
@@ -267,7 +279,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         return _center(Icons.cleaning_services_rounded, 'منظف واتساب', '', spin: true);
       case Phase.scanning:
         return _center(Icons.search, 'بفحص ملفات واتساب...',
-            'ممكن ياخد دقيقة لو الملفات كتير. كله جوه موبايلك.', spin: true);
+            '${progText.isEmpty ? 'بجهز الفحص' : progText}\nممكن ياخد دقيقة لو الملفات كتير. كله جوه موبايلك.',
+            spin: true);
       case Phase.needPerm:
         return _center(
             Icons.folder_open_rounded,
@@ -309,11 +322,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ]),
         ),
         const SizedBox(height: 16),
-        _cat('ملفات مكررة', 'نفس الصورة أو الفيديو أكتر من مرة', Icons.copy_all_rounded,
-            r.dups, true),
+        _cat('ملفات مكررة', 'نسخ زيادة من نفس الملف، النسخة الأقدم بتفضل', Icons.copy_all_rounded,
+            r.dups, false),
         _cat('فيديوهات كبيرة', 'أكبر من ${bigVideoBytes ~/ 1048576} MB',
             Icons.videocam_rounded, r.bigVideos, false),
-        _cat('رسائل صوتية قديمة', 'أقدم من $oldVoiceDays يوم',
+        _cat('رسائل صوتية قديمة', 'أقدم من $oldVoiceDays يوم (بتشمل اللي انت بعته كمان)',
             Icons.mic_rounded, r.oldVoice, false),
         const SizedBox(height: 12),
         Center(
@@ -417,22 +430,61 @@ class _ReviewState extends State<Review> {
     );
     if (ok != true) return;
     setState(() => busy = true);
-    var done = 0, freed = 0, failed = 0;
+    var done = 0, freed = 0;
+    final failed = <String>[];
+    final skipped = <String>[];
     for (final it in widget.items.where((e) => sel.contains(e.path))) {
       try {
+        final kp = it.keeperPath;
+        if (kp != null) {
+          final kf = File(kp);
+          if (!kf.existsSync() || kf.lengthSync() != it.keeperSize) {
+            skipped.add(it.name);
+            continue;
+          }
+        }
         await File(it.path).delete();
         done++;
         freed += it.size;
       } catch (_) {
-        failed++;
+        failed.add(it.name);
       }
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(failed == 0
-          ? 'اتمسح $done ملف، رجع ${fmt(freed)}'
-          : 'اتمسح $done ملف (${fmt(freed)})، و$failed مقدرتش أمسحهم'),
+      content: Text('اتمسح $done ملف، رجع ${fmt(freed)}'),
     ));
+    if (failed.isNotEmpty || skipped.isNotEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (c) => Directionality(
+          textDirection: ui.TextDirection.rtl,
+          child: AlertDialog(
+            backgroundColor: const Color(0xFF16222E),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+            title: const Text('في ملفات متمسحتش'),
+            content: SingleChildScrollView(
+              child: Text(
+                  [
+                    if (failed.isNotEmpty)
+                      'فشل المسح (${failed.length}):\n${failed.take(15).join('\n')}',
+                    if (skipped.isNotEmpty)
+                      'اتخطيت عشان النسخة الأصلية مش موجودة أو اتغيرت (${skipped.length}):\n${skipped.take(15).join('\n')}',
+                  ].join('\n\n'),
+                  style: const TextStyle(color: muted, height: 1.6)),
+            ),
+            actions: [
+              FilledButton(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: accent, foregroundColor: const Color(0xFF062016)),
+                  onPressed: () => Navigator.pop(c),
+                  child: const Text('تمام')),
+            ],
+          ),
+        ),
+      );
+    }
+    if (!mounted) return;
     Navigator.pop(context, true);
   }
 
@@ -523,6 +575,12 @@ class _ReviewState extends State<Review> {
                             Text(fmt(i.size),
                                 style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
                             const SizedBox(height: 2),
+                            if (i.keeperPath != null)
+                              Text(
+                                  'نسخة زيادة. الأصل هيفضل في: ${i.keeperPath!.split('/').reversed.skip(1).first} (${ago(i.keeperMs)})',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: accent, fontSize: 13)),
                             Text('${i.folder} · ${ago(i.modMs)}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

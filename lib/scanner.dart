@@ -11,7 +11,11 @@ class Item {
   final int modMs;
   final int kind;
   final bool voice;
-  Item(this.path, this.size, this.modMs, this.kind, this.voice);
+  final String app; // 'wa' or 'w4b'
+  String? keeperPath;
+  int keeperSize = 0;
+  int keeperMs = 0;
+  Item(this.path, this.size, this.modMs, this.kind, this.voice, this.app);
   String get name => path.split('/').last;
   String get folder {
     final parts = path.split('/');
@@ -57,9 +61,33 @@ List<String> findRoots() {
   return out;
 }
 
-Future<ScanResult> scan() {
+typedef Progress = void Function(String stage, int done, int total);
+
+Future<ScanResult> scan({Progress? onProgress}) async {
   final roots = findRoots();
-  return Isolate.run(() => _scan(roots));
+  final rp = ReceivePort();
+  await Isolate.spawn(_entry, [rp.sendPort, roots]);
+  await for (final m in rp) {
+    if (m is List && m.isNotEmpty && m[0] == 'p') {
+      onProgress?.call(m[1] as String, m[2] as int, m[3] as int);
+    } else if (m is ScanResult) {
+      rp.close();
+      return m;
+    } else if (m is String) {
+      rp.close();
+      throw Exception(m);
+    }
+  }
+  throw Exception('scan ended');
+}
+
+void _entry(List args) {
+  final port = args[0] as SendPort;
+  try {
+    port.send(_scan(args[1] as List<String>, (a, b, c) => port.send(['p', a, b, c])));
+  } catch (e) {
+    port.send('$e');
+  }
 }
 
 int _kindOf(String name) {
@@ -75,7 +103,7 @@ int _kindOf(String name) {
   return kOther;
 }
 
-void _walk(Directory d, List<Item> out) {
+void _walk(Directory d, List<Item> out, String app, void Function() tick) {
   List<FileSystemEntity> list;
   try {
     list = d.listSync(followLinks: false);
@@ -87,12 +115,13 @@ void _walk(Directory d, List<Item> out) {
     if (name.startsWith('.')) continue;
     try {
       if (e is Directory) {
-        _walk(e, out);
+        _walk(e, out, app, tick);
       } else if (e is File) {
         final st = e.statSync();
         final low = e.path.toLowerCase();
         out.add(Item(e.path, st.size, st.modified.millisecondsSinceEpoch,
-            _kindOf(name), low.contains('voice notes')));
+            _kindOf(name), low.contains('voice notes'), app));
+        tick();
       }
     } catch (_) {}
   }
@@ -122,21 +151,40 @@ String? _hash(String path) {
 const bigVideoBytes = 30 * 1024 * 1024;
 const oldVoiceDays = 30;
 
-ScanResult _scan(List<String> roots) {
+bool _dupEligible(Item i) {
+  final low = i.path.toLowerCase();
+  if (low.contains('stickers') ||
+      low.contains('profile photo') ||
+      low.contains('animated gif') ||
+      low.contains('/wallpaper')) {
+    return false;
+  }
+  return i.kind == kImage || i.kind == kVideo || i.kind == kAudio || i.voice;
+}
+
+ScanResult _scan(List<String> roots, [Progress? p]) {
   final all = <Item>[];
+  var n = 0;
   for (final r in roots) {
-    _walk(Directory(r), all);
+    final app = (r.contains('w4b') || r.contains('WhatsApp Business')) ? 'w4b' : 'wa';
+    _walk(Directory(r), all, app, () {
+      n++;
+      if (n % 200 == 0) p?.call('بجمع الملفات', n, 0);
+    });
   }
   final total = all.fold<int>(0, (a, b) => a + b.size);
 
-  final bySize = <int, List<Item>>{};
+  final bySize = <String, List<Item>>{};
   for (final i in all) {
-    if (i.size < 2048) continue;
-    (bySize[i.size] ??= []).add(i);
+    if (i.size < 2048 || !_dupEligible(i)) continue;
+    (bySize['${i.app}:${i.size}'] ??= []).add(i);
   }
+  final groups = bySize.values.where((g) => g.length >= 2).toList();
   final dups = <Item>[];
-  for (final g in bySize.values) {
-    if (g.length < 2) continue;
+  var gi = 0;
+  for (final g in groups) {
+    gi++;
+    p?.call('بقارن الملفات المتشابهة', gi, groups.length);
     final byHash = <String, List<Item>>{};
     for (final i in g) {
       final h = _hash(i.path);
@@ -145,15 +193,24 @@ ScanResult _scan(List<String> roots) {
     for (final hg in byHash.values) {
       if (hg.length < 2) continue;
       hg.sort((a, b) => a.modMs.compareTo(b.modMs));
-      dups.addAll(hg.skip(1));
+      final keep = hg.first;
+      for (final d in hg.skip(1)) {
+        d.keeperPath = keep.path;
+        d.keeperSize = keep.size;
+        d.keeperMs = keep.modMs;
+        dups.add(d);
+      }
     }
   }
   dups.sort((a, b) => b.size.compareTo(a.size));
 
   final dupPaths = dups.map((e) => e.path).toSet();
+  final keeperPaths = dups.map((e) => e.keeperPath).toSet();
   final big = all
       .where((i) =>
-          i.kind == kVideo && i.size >= bigVideoBytes && !dupPaths.contains(i.path))
+          i.kind == kVideo &&
+          i.size >= bigVideoBytes &&
+          !dupPaths.contains(i.path))
       .toList()
     ..sort((a, b) => b.size.compareTo(a.size));
 
@@ -161,10 +218,16 @@ ScanResult _scan(List<String> roots) {
       .subtract(const Duration(days: oldVoiceDays))
       .millisecondsSinceEpoch;
   final voice = all
-      .where((i) => i.voice && i.modMs < cutoff && !dupPaths.contains(i.path))
+      .where((i) =>
+          i.voice &&
+          i.modMs < cutoff &&
+          !dupPaths.contains(i.path) &&
+          !keeperPaths.contains(i.path))
       .toList()
     ..sort((a, b) => a.modMs.compareTo(b.modMs));
 
   return ScanResult(dups, big, voice, all.length, total, roots);
 }
+
 ScanResult scanSync(List<String> r) => _scan(r);
+
