@@ -167,3 +167,4 @@ ScanResult _scan(List<String> roots) {
 
   return ScanResult(dups, big, voice, all.length, total, roots);
 }
+ScanResult scanSync(List<String> r) => _scan(r);
