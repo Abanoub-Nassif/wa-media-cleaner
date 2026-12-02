@@ -24,7 +24,9 @@ void main() {
   runApp(const App());
 }
 
-String fmt(int b) {
+String fmt(int b) => '\u202A${_fmt(b)}\u202C';
+
+String _fmt(int b) {
   if (b < 1024) return '$b B';
   final kb = b / 1024;
   if (kb < 1024) return '${kb.toStringAsFixed(0)} KB';
@@ -42,7 +44,8 @@ String ago(int ms) {
 }
 
 class App extends StatelessWidget {
-  const App({super.key});
+  final Widget? home;
+  const App({super.key, this.home});
   @override
   Widget build(BuildContext context) => MaterialApp(
         debugShowCheckedModeBanner: false,
@@ -61,7 +64,7 @@ class App extends StatelessWidget {
           scaffoldBackgroundColor: bg1,
           useMaterial3: true,
         ),
-        home: const Home(),
+        home: home ?? const Home(),
       );
 }
 
@@ -111,7 +114,8 @@ class Glass extends StatelessWidget {
 enum Phase { checking, needPerm, noWa, scanning, done }
 
 class Home extends StatefulWidget {
-  const Home({super.key});
+  final ScanResult? demo;
+  const Home({super.key, this.demo});
   @override
   State<Home> createState() => _HomeState();
 }
@@ -127,7 +131,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _start();
+    if (widget.demo != null) {
+      res = widget.demo;
+      phase = Phase.done;
+    } else {
+      _start();
+    }
   }
 
   @override
@@ -324,7 +333,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         const SizedBox(height: 16),
         _cat('ملفات مكررة', 'نسخ زيادة من نفس الملف، النسخة الأقدم بتفضل', Icons.copy_all_rounded,
             r.dups, false),
-        _cat('فيديوهات كبيرة', 'أكبر من ${bigVideoBytes ~/ 1048576} MB',
+        _cat('فيديوهات كبيرة', 'أكبر من ${fmt(bigVideoBytes)}',
             Icons.videocam_rounded, r.bigVideos, false),
         _cat('رسائل صوتية قديمة', 'أقدم من $oldVoiceDays يوم (بتشمل اللي انت بعته كمان)',
             Icons.mic_rounded, r.oldVoice, false),
