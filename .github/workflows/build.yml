@@ -5,7 +5,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,12 +19,14 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Keystore
+      - name: Keystore (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           test -n "$KS_B64" || { echo "KS_B64 secret missing"; exit 1; }
           test -n "$KS_PASS" || { echo "KS_PASS secret missing"; exit 1; }
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks.jks"
           test -s "$RUNNER_TEMP/ks.jks"
+          echo "KS_PATH=$RUNNER_TEMP/ks.jks" >> "$GITHUB_ENV"
         env:
           KS_B64: ${{ secrets.KS_B64 }}
           KS_PASS: ${{ secrets.KS_PASS }}
@@ -33,16 +35,26 @@ jobs:
       - name: Build
         run: flutter build apk --release
         env:
-          KS_PATH: ${{ runner.temp }}/ks.jks
-          KS_PASS: ${{ secrets.KS_PASS }}
+          KS_PASS: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.KS_PASS || '' }}
+      - name: Verify signing
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test -n "$KS_PATH"
       - run: cp build/app/outputs/flutter-apk/app-release.apk wa-cleaner.apk
       - uses: actions/upload-artifact@v4
         with:
           name: wa-cleaner-apk
           path: wa-cleaner.apk
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wa-cleaner-apk
+      - uses: softprops/action-gh-release@v2
         with:
           files: wa-cleaner.apk
           name: ${{ github.ref_name }}

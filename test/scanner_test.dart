@@ -31,4 +31,17 @@ void main() {
     expect(res.oldVoice.map((e) => e.name), ['old.opus']);
     tmp.deleteSync(recursive: true);
   });
+  test('safeToDelete never deletes all copies of a group', () {
+    final keep = Item('/a/orig.jpg', 10, 1, kImage, false, 'wa');
+    final dup = Item('/a/copy.jpg', 10, 2, kImage, false, 'wa')
+      ..keeperPath = keep.path;
+    final other = Item('/a/x.jpg', 10, 3, kImage, false, 'wa');
+    final skipped = <Item>[];
+    final ok = safeToDelete([dup, keep, other], skipped);
+    expect(ok.map((e) => e.name), ['orig.jpg', 'x.jpg']);
+    expect(skipped.map((e) => e.name), ['copy.jpg']);
+    final s2 = <Item>[];
+    expect(safeToDelete([dup], s2).length, 1);
+    expect(s2, isEmpty);
+  });
 }
