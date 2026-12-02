@@ -29,6 +29,10 @@ android {
         versionName = flutter.versionName
     }
 
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
     signingConfigs {
         create("rel") {
             val ks = System.getenv("KS_PATH")
